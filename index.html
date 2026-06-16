@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>コッホ雪片 反復可視化</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { font-family: system-ui, -apple-system, "Segoe UI", "Helvetica Neue", "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif; }
+  canvas { background: #0a0e1a; max-width: 100%; height: auto; }
+  input[type="range"] { width: 100%; }
+  :focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
+  table { border-collapse: collapse; }
+  th, td { padding: 0.25rem 0.5rem; border: 1px solid rgb(75,85,99); font-family: ui-monospace, "SF Mono", monospace; }
+</style>
+</head>
+<body class="bg-gray-900 text-gray-100 min-h-screen">
+<header class="bg-gray-800 border-b border-gray-700 p-4">
+  <h1 class="text-2xl font-bold">コッホ雪片 反復可視化</h1>
+  <p class="text-sm text-gray-400 mt-1">L-system 反復 0-7 段 / 周長・面積の漸近表</p>
+</header>
+
+<main class="container mx-auto p-4 flex flex-col lg:flex-row gap-4">
+  <section class="flex-shrink-0 flex flex-col items-center">
+    <canvas id="canvas" width="800" height="800" class="rounded shadow-lg border border-gray-700" aria-label="コッホ雪片描画"></canvas>
+    <div class="mt-3 text-xs text-gray-400 text-center">
+      <div id="info" class="font-mono"></div>
+    </div>
+    <div class="flex gap-2 mt-3 flex-wrap justify-center">
+      <button id="btn-png" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 rounded">PNG 出力</button>
+      <button id="btn-svg" class="px-4 py-2 bg-teal-600 hover:bg-teal-700 rounded">SVG 出力</button>
+      <button id="btn-animate" class="px-4 py-2 bg-green-600 hover:bg-green-700 rounded">段階アニメ</button>
+      <button id="btn-reset" class="px-4 py-2 bg-red-600 hover:bg-red-700 rounded">リセット</button>
+    </div>
+  </section>
+
+  <section class="flex-1 space-y-4">
+    <div class="bg-gray-800 rounded p-4 border border-gray-700">
+      <h2 class="font-semibold mb-3">反復段数</h2>
+      <input id="iter" type="range" min="0" max="7" step="1" value="3" aria-label="反復段数">
+      <div class="mt-1 text-xs text-gray-400">現在: <span id="iter-display" class="font-mono">3</span> 段</div>
+    </div>
+
+    <div class="bg-gray-800 rounded p-4 border border-gray-700">
+      <h2 class="font-semibold mb-3">図形</h2>
+      <div class="grid grid-cols-2 gap-2">
+        <button data-shape="snowflake" class="shape-btn px-3 py-2 bg-gray-700 hover:bg-gray-600 rounded text-sm">雪片（三角形）</button>
+        <button data-shape="curve" class="shape-btn px-3 py-2 bg-gray-700 hover:bg-gray-600 rounded text-sm">曲線（線分）</button>
+      </div>
+    </div>
+
+    <div class="bg-gray-800 rounded p-4 border border-gray-700">
+      <h2 class="font-semibold mb-3">配色</h2>
+      <div class="grid grid-cols-4 gap-2">
+        <button data-pal="ice" class="pal-btn px-3 py-2 bg-gray-700 hover:bg-gray-600 rounded text-sm">氷</button>
+        <button data-pal="fire" class="pal-btn px-3 py-2 bg-gray-700 hover:bg-gray-600 rounded text-sm">火</button>
+        <button data-pal="forest" class="pal-btn px-3 py-2 bg-gray-700 hover:bg-gray-600 rounded text-sm">森</button>
+        <button data-pal="mono" class="pal-btn px-3 py-2 bg-gray-700 hover:bg-gray-600 rounded text-sm">モノクロ</button>
+      </div>
+    </div>
+
+    <div class="bg-gray-800 rounded p-4 border border-gray-700">
+      <h2 class="font-semibold mb-3">理論値（雪片の場合）</h2>
+      <div class="overflow-x-auto">
+        <table class="text-xs">
+          <thead>
+            <tr class="text-gray-400">
+              <th>段 n</th><th>辺数</th><th>辺長 / 初辺</th><th>周長 / 初辺</th><th>面積 / 初三角面積</th>
+            </tr>
+          </thead>
+          <tbody id="theory-tbody"></tbody>
+        </table>
+      </div>
+      <p class="text-xs text-gray-400 mt-2">周長 P_n = 3 · (4/3)^n · L₀ → ∞、面積 A_n → (8/5) · A₀。</p>
+    </div>
+
+    <div class="bg-gray-800 rounded p-4 border border-gray-700">
+      <h2 class="font-semibold mb-2">ブックマーク</h2>
+      <button id="btn-bookmark" class="w-full px-3 py-2 bg-cyan-600 hover:bg-cyan-700 rounded text-sm">現在の設定を保存</button>
+      <div id="bookmarks" class="mt-2 flex flex-wrap gap-1"></div>
+    </div>
+
+    <div class="bg-gray-800 rounded p-4 border border-gray-700 text-xs text-gray-400">
+      <p>コッホ曲線・コッホ雪片は古典フラクタル（H. von Koch 1904・公知）。</p>
+      <p class="mt-1">外部送信ゼロ・localStorage 永続化のみ。</p>
+    </div>
+  </section>
+</main>
+
+<script>
+const PREFIX = 'app676_';
+const cvs = document.getElementById('canvas');
+const ctx = cvs.getContext('2d');
+const W = cvs.width, H = cvs.height;
+
+let state = {
+  iter: 3, shape: 'snowflake', pal: 'ice',
+};
+let animating = false;
+let animStep = 0;
+let lastPoints = [];
+
+function palette(name, t) {
+  switch(name) {
+    case 'ice':    return `hsl(${190+Math.floor(t*40)}, 80%, ${50+t*30}%)`;
+    case 'fire':   return `hsl(${Math.floor(t*50)}, 95%, ${40+t*30}%)`;
+    case 'forest': return `hsl(${100+Math.floor(t*50)}, 70%, ${35+t*30}%)`;
+    case 'mono':   return `hsl(0,0%,${40+t*55}%)`;
+    default:       return '#fff';
+  }
+}
+
+// Generate Koch fractal points: replace each segment with 4 segments
+function kochSegment(p1, p2, n) {
+  if (n === 0) return [p1];
+  const dx = (p2.x - p1.x), dy = (p2.y - p1.y);
+  const a = {x: p1.x + dx/3, y: p1.y + dy/3};
+  const b = {x: p1.x + 2*dx/3, y: p1.y + 2*dy/3};
+  // peak: rotate (b-a) by -60° to outward
+  const vx = b.x - a.x, vy = b.y - a.y;
+  const cos60 = Math.cos(-Math.PI/3), sin60 = Math.sin(-Math.PI/3);
+  const peak = {
+    x: a.x + vx*cos60 - vy*sin60,
+    y: a.y + vx*sin60 + vy*cos60,
+  };
+  return [
+    ...kochSegment(p1, a, n-1),
+    ...kochSegment(a, peak, n-1),
+    ...kochSegment(peak, b, n-1),
+    ...kochSegment(b, p2, n-1),
+  ];
+}
+
+function buildPoints(n) {
+  let pts = [];
+  if (state.shape === 'snowflake') {
+    // equilateral triangle
+    const R = 280, cx = W/2, cy = H/2 + 50;
+    const verts = [
+      {x: cx + R*Math.cos(-Math.PI/2),     y: cy + R*Math.sin(-Math.PI/2)},
+      {x: cx + R*Math.cos(-Math.PI/2 + 2*Math.PI/3), y: cy + R*Math.sin(-Math.PI/2 + 2*Math.PI/3)},
+      {x: cx + R*Math.cos(-Math.PI/2 + 4*Math.PI/3), y: cy + R*Math.sin(-Math.PI/2 + 4*Math.PI/3)},
+    ];
+    for (let i=0; i<3; i++) {
+      pts = pts.concat(kochSegment(verts[i], verts[(i+1)%3], n));
+    }
+    pts.push(verts[0]); // close
+  } else {
+    const p1 = {x: 80, y: H/2}, p2 = {x: W-80, y: H/2};
+    pts = kochSegment(p1, p2, n);
+    pts.push(p2);
+  }
+  return pts;
+}
+
+function draw(level=null) {
+  ctx.fillStyle = '#0a0e1a';
+  ctx.fillRect(0,0,W,H);
+  const n = (level === null ? state.iter : level);
+  // safety: cap at 7
+  const safeN = Math.min(7, Math.max(0, n));
+  const pts = buildPoints(safeN);
+  lastPoints = pts;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  for (let i=0; i<pts.length; i++) {
+    if (i === 0) ctx.moveTo(pts[i].x, pts[i].y);
+    else ctx.lineTo(pts[i].x, pts[i].y);
+    if (i % 80 === 0) {
+      ctx.strokeStyle = palette(state.pal, i/pts.length);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(pts[i].x, pts[i].y);
+    }
+  }
+  ctx.strokeStyle = palette(state.pal, 1);
+  ctx.stroke();
+  updateInfo(safeN, pts);
+}
+
+function updateInfo(n, pts) {
+  document.getElementById('iter-display').textContent = n;
+  // Theoretical perimeter & area for snowflake
+  // initial side length L0 in canvas units: vertex distance / sqrt(3) * sqrt(3) = R*sqrt(3) for equilateral with circumradius R
+  // R=280 -> side = R*sqrt(3) ≈ 484.97
+  const L0 = 280 * Math.sqrt(3);
+  const sides = 3 * Math.pow(4, n);
+  const perimeter = 3 * Math.pow(4/3, n) * L0;
+  const A0 = (Math.sqrt(3)/4) * L0 * L0;
+  // Snowflake area sum: A_n = A0 * (1 + 3/4 * sum_{k=0..n-1} (4/9)^k)
+  let area = A0;
+  if (state.shape === 'snowflake') {
+    let s = 0;
+    for (let k=0; k<n; k++) s += Math.pow(4/9, k);
+    area = A0 * (1 + (3/4) * s);
+  }
+  document.getElementById('info').textContent =
+    `段=${n} | 描画頂点数=${pts.length} | 推定周長=${perimeter.toFixed(1)}px | 推定面積=${area.toFixed(0)}px²`;
+}
+
+function buildTheoryTable() {
+  const tb = document.getElementById('theory-tbody');
+  tb.innerHTML = '';
+  for (let n=0; n<=7; n++) {
+    const sides = 3 * Math.pow(4, n);
+    const sideLen = Math.pow(1/3, n).toFixed(6);
+    const perim = (3 * Math.pow(4/3, n)).toFixed(4);
+    let s = 0;
+    for (let k=0; k<n; k++) s += Math.pow(4/9, k);
+    const area = (1 + (3/4) * s).toFixed(4);
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${n}</td><td>${sides}</td><td>${sideLen}</td><td>${perim}</td><td>${area}</td>`;
+    tb.appendChild(tr);
+  }
+}
+
+document.getElementById('iter').addEventListener('input', e => {
+  state.iter = parseInt(e.target.value,10);
+  draw(); saveState();
+});
+document.querySelectorAll('.shape-btn').forEach(b => {
+  b.addEventListener('click', () => {
+    state.shape = b.dataset.shape;
+    draw(); saveState();
+  });
+});
+document.querySelectorAll('.pal-btn').forEach(b => {
+  b.addEventListener('click', () => {
+    state.pal = b.dataset.pal;
+    draw(); saveState();
+  });
+});
+
+document.getElementById('btn-png').addEventListener('click', () => {
+  const a = document.createElement('a');
+  a.href = cvs.toDataURL('image/png');
+  a.download = `koch-${state.shape}-n${state.iter}.png`;
+  a.click();
+});
+
+document.getElementById('btn-svg').addEventListener('click', () => {
+  const pts = lastPoints;
+  const d = pts.map((p,i) => (i===0?'M':'L') + p.x.toFixed(2) + ',' + p.y.toFixed(2)).join(' ');
+  const color = palette(state.pal, 0.5);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
+<rect width="100%" height="100%" fill="#0a0e1a"/>
+<path d="${d}" stroke="${color}" stroke-width="1.5" fill="none"/>
+</svg>`;
+  const blob = new Blob([svg], {type:'image/svg+xml'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `koch-${state.shape}-n${state.iter}.svg`;
+  a.click();
+});
+
+document.getElementById('btn-animate').addEventListener('click', () => {
+  if (animating) return;
+  animating = true;
+  animStep = 0;
+  const loop = () => {
+    if (animStep > state.iter) {
+      animating = false;
+      return;
+    }
+    draw(animStep);
+    animStep++;
+    setTimeout(() => requestAnimationFrame(loop), 600);
+  };
+  loop();
+});
+
+document.getElementById('btn-reset').addEventListener('click', () => {
+  state = {iter:3, shape:'snowflake', pal:'ice'};
+  document.getElementById('iter').value = 3;
+  draw(); saveState();
+});
+
+document.getElementById('btn-bookmark').addEventListener('click', () => {
+  const bm = JSON.parse(localStorage.getItem(PREFIX+'bookmarks') || '[]');
+  bm.push({...state, ts: Date.now()});
+  if (bm.length > 20) bm.shift();
+  localStorage.setItem(PREFIX+'bookmarks', JSON.stringify(bm));
+  renderBookmarks();
+});
+
+function renderBookmarks() {
+  const div = document.getElementById('bookmarks');
+  const bm = JSON.parse(localStorage.getItem(PREFIX+'bookmarks') || '[]');
+  div.innerHTML = '';
+  bm.forEach((b, idx) => {
+    const c = document.createElement('span');
+    c.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-gray-700 border border-gray-600 cursor-pointer';
+    c.innerHTML = `n=${b.iter} ${b.shape} <button data-idx="${idx}" class="text-red-400">×</button>`;
+    c.addEventListener('click', e => {
+      if (e.target.tagName === 'BUTTON') return;
+      Object.assign(state, b);
+      document.getElementById('iter').value = state.iter;
+      draw();
+    });
+    c.querySelector('button').addEventListener('click', e => {
+      e.stopPropagation();
+      bm.splice(idx, 1);
+      localStorage.setItem(PREFIX+'bookmarks', JSON.stringify(bm));
+      renderBookmarks();
+    });
+    div.appendChild(c);
+  });
+}
+
+function saveState() {
+  localStorage.setItem(PREFIX+'state', JSON.stringify(state));
+}
+function loadState() {
+  try {
+    const s = JSON.parse(localStorage.getItem(PREFIX+'state'));
+    if (s) Object.assign(state, s);
+  } catch(e){}
+}
+
+loadState();
+document.getElementById('iter').value = state.iter;
+buildTheoryTable();
+renderBookmarks();
+draw();
+</script>
+</body>
+</html>
